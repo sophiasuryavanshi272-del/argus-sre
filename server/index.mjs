@@ -5,11 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startCanaryWorker } from './canaryWorker.mjs';
+import { createIdlePipeline } from './defaults.mjs';
 import { createTargetStore } from './gitTarget.mjs';
 import { createPipelineRunner } from './pipeline.mjs';
 import { createRuntimeState } from './state.mjs';
 import { createTargetRouter } from './targetRoutes.mjs';
-import { validateCheckoutPayload, validateSettingsPayload } from './validators.mjs';
+import { createRateLimiter, validateCheckoutPayload, validateSettingsPayload } from './validators.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -56,6 +57,11 @@ export function createArgusApp(options = {}) {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://generativelanguage.googleapis.com;"
+    );
     next();
   });
 
@@ -78,6 +84,7 @@ export function createArgusApp(options = {}) {
   });
 
   app.use(express.json({ limit: '64kb' }));
+  app.use('/api', createRateLimiter({ max: options.rateLimitMax ?? 240 }));
 
   // Target production microservice routes
   app.use('/target', createTargetRouter(store, ctx));
@@ -164,15 +171,7 @@ export function createArgusApp(options = {}) {
     store.resetTargetRepoToHealthy();
     runtime.endpointHealth.primaryDb = { status: 'HEALTHY', detail: 'pg-primary-us-east' };
     runtime.endpointHealth.authGateway = { status: 'HEALTHY', detail: 'kid-prod-2026-v3' };
-    runtime.pipeline = {
-      probe: 'ACTIVE',
-      watcher: 'WATCHING',
-      forensic: 'IDLE',
-      gate: 'IDLE',
-      healerA: 'IDLE',
-      healerB: 'IDLE',
-      verifier: 'IDLE',
-    };
+    runtime.pipeline = createIdlePipeline();
     pushLog('INFO', 'System Reset', 'Restored clean production baseline & cleared active locks.');
     broadcast();
     res.json({ ok: true });

@@ -53,6 +53,8 @@ describe('ARGUS API & autonomous pipeline integration', () => {
     expect(health.status).toBe(200);
     expect(health.headers.get('x-content-type-options')).toBe('nosniff');
     expect(health.headers.get('x-frame-options')).toBe('DENY');
+    expect(health.headers.get('permissions-policy')).toContain('camera=()');
+    expect(health.headers.get('content-security-policy')).toContain("default-src 'self'");
     expect(health.headers.get('x-powered-by')).toBeNull();
 
     const badCors = await fetch(`${baseUrl}/api/state`, {
@@ -160,6 +162,30 @@ describe('ARGUS API & autonomous pipeline integration', () => {
     await fetch(`${baseUrl}/api/memory/clear`, { method: 'POST' });
     const cleared = await fetch(`${baseUrl}/api/state`).then((r) => r.json());
     expect(cleared.incidentMemory).toHaveLength(0);
+
+    // Reject oversized (>64kb) and malformed JSON payloads cleanly
+    const oversized = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ geminiApiKey: 'a'.repeat(70000) }),
+    });
+    expect(oversized.status).toBe(413);
+
+    const malformed = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad json',
+    });
+    expect(malformed.status).toBe(400);
+
+    // Verify SSE /api/stream delivers initial JSON state frame
+    const sseController = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/stream`, { signal: sseController.signal });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body.getReader();
+    const firstChunk = new TextDecoder().decode((await reader.read()).value);
+    expect(firstChunk).toContain('data:');
+    sseController.abort();
   });
 });
 

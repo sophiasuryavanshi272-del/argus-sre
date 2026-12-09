@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import express from 'express';
 import { validateCheckoutPayload } from './validators.mjs';
 
@@ -93,7 +94,7 @@ export function createTargetRouter(store, ctx) {
       const quote = calculateCheckout(items, couponCode);
 
       const newOrder = store.appendOrder({
-        id: `ORD-${Math.floor(3000 + Math.random() * 6999)}`,
+        id: `ORD-${randomInt(3000, 9999)}`,
         item: items[0]?.name || 'Cloud Seat',
         total: quote.total,
         status: dbCfg.mode === 'replica-failover' ? 'QUEUED_REPLICA' : 'PAID',

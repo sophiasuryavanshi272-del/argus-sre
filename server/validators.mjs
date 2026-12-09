@@ -105,3 +105,25 @@ export function redactSensitiveText(text) {
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED_TOKEN]');
 }
 
+/**
+ * Creates a lightweight in-memory sliding-window rate limiter middleware to protect API routes.
+ */
+export function createRateLimiter({ windowMs = 60_000, max = 240 } = {}) {
+  const buckets = new Map();
+
+  return (req, res, next) => {
+    const key = req.ip || req.socket?.remoteAddress || 'local';
+    const now = Date.now();
+    const recent = (buckets.get(key) || []).filter((ts) => now - ts < windowMs);
+
+    if (recent.length >= max) {
+      res.setHeader('Retry-After', String(Math.ceil(windowMs / 1000)));
+      return res.status(429).json({ ok: false, error: 'Too many requests, please slow down.' });
+    }
+
+    recent.push(now);
+    buckets.set(key, recent);
+    return next();
+  };
+}
+

@@ -206,5 +206,65 @@ describe('ARGUS UI & Accessibility', () => {
 
     await waitFor(() => expect(screen.getByText(/HTTP 500/i)).toBeInTheDocument());
   });
+
+  it('renders accessible traffic table headers, stack logs, and download post-mortem button', async () => {
+    const createUrlMock = vi.fn().mockReturnValue('blob:mock-md');
+    const revokeUrlMock = vi.fn();
+    Object.assign(URL, { createObjectURL: createUrlMock, revokeObjectURL: revokeUrlMock });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText('ARGUS')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('tab', { name: /Live HTTP Traffic/i }));
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Endpoint/i })).toHaveAttribute('scope', 'col');
+    expect(screen.getByText('INC-101 RESOLVED')).toBeInTheDocument();
+    expect(screen.getByText('ORD-3011')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Post-Mortem, Slack & Memory/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download post-mortem markdown/i }));
+    expect(createUrlMock).toHaveBeenCalledTimes(1);
+    expect(revokeUrlMock).toHaveBeenCalledWith('blob:mock-md');
+    clickSpy.mockRestore();
+  });
+
+  it('renders approval gate action when incident awaits human sign-off', async () => {
+    const awaitingSnapshot: ArgusSnapshot = {
+      ...MOCK_SNAPSHOT,
+      requireApproval: true,
+      activeIncident: {
+        ...MOCK_SNAPSHOT.activeIncident!,
+        status: 'AWAITING_APPROVAL',
+        mttrSeconds: null,
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => awaitingSnapshot }));
+
+    render(<App />);
+    const approveBtn = await screen.findByRole('button', { name: /Approve & Execute Remediation Now/i });
+    fireEvent.click(approveBtn);
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith('/api/agent/approve', expect.objectContaining({ method: 'POST' }));
+    });
+  });
+
+  it('handles ArrowLeft keyboard tabbing and empty healthy incident state cleanly', async () => {
+    const healthySnapshot: ArgusSnapshot = {
+      ...MOCK_SNAPSHOT,
+      activeIncident: null,
+      latestPostMortem: null,
+      incidentMemory: [],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => healthySnapshot }));
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText(/All Production Services Healthy/i)).toBeInTheDocument());
+
+    const forensicsTab = screen.getByRole('tab', { name: /Forensic Root Cause/i });
+    const postMortemTab = screen.getByRole('tab', { name: /Post-Mortem, Slack & Memory/i });
+    fireEvent.keyDown(forensicsTab, { key: 'ArrowLeft' });
+    expect(postMortemTab).toHaveAttribute('aria-selected', 'true');
+  });
 });
 

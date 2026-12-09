@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  createRateLimiter,
   redactSensitiveText,
   validateCheckoutPayload,
   validateGitSha,
@@ -54,6 +55,36 @@ describe('validators', () => {
     expect(masked).not.toContain('tok_abc.123');
     expect(masked).toContain('[REDACTED_API_KEY]');
     expect(masked).toContain('[REDACTED_TOKEN]');
+    expect(redactSensitiveText(null)).toBe('');
+  });
+
+  it('enforces sliding-window rate limits with Retry-After 429', () => {
+    const limiter = createRateLimiter({ windowMs: 10000, max: 2 });
+    const req = { ip: '127.0.0.1' };
+    const headers = {};
+    const res = {
+      statusCode: 200,
+      setHeader: (k, v) => { headers[k] = v; },
+      status(code) { this.statusCode = code; return this; },
+      json: vi.fn(),
+    };
+    const next = vi.fn();
+
+    limiter(req, res, next);
+    limiter(req, res, next);
+    expect(next).toHaveBeenCalledTimes(2);
+
+    limiter(req, res, next);
+    expect(res.statusCode).toBe(429);
+    expect(headers['Retry-After']).toBe('10');
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+  });
+
+  it('validates remaining edge cases on settings and checkout', () => {
+    expect(validateSettingsPayload({ trafficPaused: 'bad' }).valid).toBe(false);
+    expect(validateSettingsPayload({ geminiApiKey: 123 }).valid).toBe(false);
+    expect(validateSettingsPayload({ geminiApiKey: '' }).value.geminiApiKey).toBe('');
+    expect(validateCheckoutPayload({ items: [null] }).valid).toBe(false);
   });
 });
 
